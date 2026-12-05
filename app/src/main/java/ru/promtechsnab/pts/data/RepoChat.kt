@@ -165,7 +165,7 @@ private fun Repo.chatReactionState(
     val rows = db.list(
         "SELECT message_id,user_id,reaction FROM message_reactions WHERE message_id IN ($ph) ORDER BY created_at",
         ids,
-    ) { Triple(it.lng(0), it.lng(1), it.str(2)) }
+    ) { Triple(it.getLong(0), it.getLong(1), it.getString(2)) }
     return rows.groupBy { it.first }.mapValues { (_, values) ->
         val counts = values.groupingBy { it.third }.eachCount()
             .map { (emoji, count) -> ChatReaction(emoji, count) }
@@ -279,7 +279,7 @@ fun Repo.toggleChatReaction(
         val current = db.one(
             "SELECT reaction FROM message_reactions WHERE message_id=? AND user_id=?",
             messageId, user.id,
-        )?.str(0)
+        )?.getString(0)
         if (current == reaction) {
             db.execSQL("DELETE FROM message_reactions WHERE message_id=? AND user_id=?", arrayOf(messageId, user.id))
         } else {

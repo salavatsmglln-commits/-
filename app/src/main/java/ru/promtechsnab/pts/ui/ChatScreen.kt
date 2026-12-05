@@ -121,6 +121,7 @@ import ru.promtechsnab.pts.data.groupAction
 import ru.promtechsnab.pts.data.groupDetails
 import ru.promtechsnab.pts.data.groupSummaries
 import ru.promtechsnab.pts.data.isChatMuted
+import ru.promtechsnab.pts.data.profilePhotos
 import ru.promtechsnab.pts.data.searchMessages
 import ru.promtechsnab.pts.data.sendMessage
 import ru.promtechsnab.pts.data.setChatMessagePinned
