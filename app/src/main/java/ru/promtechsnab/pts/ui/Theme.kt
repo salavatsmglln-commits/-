@@ -113,7 +113,7 @@ fun inkOn(first: Color, second: Color = first): Color {
     return if (whiteScore >= darkScore) Color.White else Color(0xFF081722)
 }
 
-class PtsColors(
+data class PtsColors(
     val appearance: Appearance,
     val bg: Color, val card: Color, val text: Color, val subtext: Color,
     val border: Color, val accent: Color, val menuBg: Color,
@@ -121,6 +121,27 @@ class PtsColors(
     val chatBg: Color, val chatText: Color, val chatIncoming: Color,
     val chatOutFrom: Color, val chatOutTo: Color, val chatOutText: Color,
     val chatControls: Color, val chatList: Color, val chatPane: Color,
+)
+
+fun PtsColors.telegramDay(): PtsColors = copy(
+    bg = Color.White,
+    card = Color.White,
+    text = Color(0xFF333333),
+    subtext = Color(0xFF808384),
+    border = Color(0xFFE6E6E6),
+    accent = Color(0xFF229AF0),
+    menuBg = Color.White,
+    menuFrom = Color(0xFF229AF0),
+    menuTo = Color(0xFF229AF0),
+    chatBg = Color(0xFFE6EBEF),
+    chatText = Color(0xFF333333),
+    chatIncoming = Color.White,
+    chatOutFrom = Color(0xFF2D7ED5),
+    chatOutTo = Color(0xFF2D7ED5),
+    chatOutText = Color.White,
+    chatControls = Color.White,
+    chatList = Color(0xFFF7F8FA),
+    chatPane = Color.White,
 )
 
 val LocalPts = staticCompositionLocalOf {
