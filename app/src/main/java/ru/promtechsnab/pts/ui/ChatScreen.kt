@@ -998,7 +998,7 @@ private fun MessageBubble(
                 .combinedClickable(onClick = {}, onLongClick = onLongClick),
         ) {
             if (m.forwardedFrom.isNotEmpty() || (!mine && showIncomingAvatar && !groupedWithPrevious) || m.replyPreview.isNotEmpty()) {
-                Column(Modifier.padding(horizontal = 11.dp, top = 8.dp)) {
+                Column(Modifier.padding(start = 11.dp, top = 8.dp, end = 11.dp)) {
                     if (m.forwardedFrom.isNotEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
