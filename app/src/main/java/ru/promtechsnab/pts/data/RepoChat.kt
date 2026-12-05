@@ -85,15 +85,21 @@ fun Repo.chatExcerpt(msg: ChatMessage): String =
         when (msg.kind) {
             "voice" -> "Голосовое сообщение"
             "circle" -> "Видеосообщение"
+            "photo" -> "Фото"
+            "video" -> "Видео"
+            "audio" -> "Аудио"
+            "sticker" -> "Стикер"
+            "gif" -> "GIF"
             else -> "Вложение"
         }
     }
 
 fun Repo.chatFileKind(fileName: String, kind: String = "message"): String {
-    if (kind in listOf("voice", "circle")) return kind
+    if (kind in listOf("voice", "circle", "photo", "video", "audio", "file", "sticker", "gif")) return kind
     val ext = fileName.substringAfterLast('.', "").lowercase()
     return when {
-        ext in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "ico") -> "image"
+        ext in setOf("png", "jpg", "jpeg", "webp", "bmp", "ico") -> "photo"
+        ext == "gif" -> "gif"
         ext in setOf("mp4", "webm", "mov", "m4v") -> "video"
         ext in setOf("m4a", "weba", "ogg", "opus", "mp3", "wav", "aac", "flac") -> "audio"
         else -> "file"
@@ -137,23 +143,58 @@ fun Repo.chatMessages(userId: Long, peerId: Long = 0, groupId: Long = 0, before:
         val ph = ids.joinToString(",") { "?" }
         db.list("SELECT message_id FROM chat_favorites WHERE owner_id=? AND message_id IN ($ph)", listOf(userId) + ids) { it.getLong(0) }.toSet()
     }
-    val messages = window.map { m -> m.copy(files = files[m.id] ?: emptyList(), favorite = m.id in saved) }
+    val reactionState = chatReactionState(db, ids, userId)
+    val messages = window.map { m ->
+        m.copy(
+            files = files[m.id] ?: emptyList(),
+            favorite = m.id in saved,
+            reactions = reactionState[m.id]?.first ?: emptyList(),
+            myReaction = reactionState[m.id]?.second.orEmpty(),
+        )
+    }
     ChatWindow(messages, rows.size > CHAT_LIMIT, ids.lastOrNull() ?: 0, peer, if (groupId > 0) groupDetails(db, groupId, userId) else null)
+}
+
+private fun Repo.chatReactionState(
+    db: SQLiteDatabase,
+    ids: List<Long>,
+    userId: Long,
+): Map<Long, Pair<List<ChatReaction>, String>> {
+    if (ids.isEmpty()) return emptyMap()
+    val ph = ids.joinToString(",") { "?" }
+    val rows = db.list(
+        "SELECT message_id,user_id,reaction FROM message_reactions WHERE message_id IN ($ph) ORDER BY created_at",
+        ids,
+    ) { Triple(it.lng(0), it.lng(1), it.str(2)) }
+    return rows.groupBy { it.first }.mapValues { (_, values) ->
+        val counts = values.groupingBy { it.third }.eachCount()
+            .map { (emoji, count) -> ChatReaction(emoji, count) }
+            .sortedByDescending { it.count }
+        counts to values.firstOrNull { it.second == userId }?.third.orEmpty()
+    }
 }
 
 // ---------- отправка (api_send_message) ----------
 fun Repo.sendMessage(
     user: User, text: String, peerId: Long = 0, groupId: Long = 0, replyId: Long = 0,
     kind: String = "message", durationMs: Long = 0, files: List<Pair<String, String>> = emptyList(),
+    forwardedFrom: String = "",
 ): String? {
     val t = text.trim().take(2000)
-    if (kind !in listOf("message", "voice", "circle")) return "Неизвестный тип сообщения."
+    val knownKinds = listOf("message", "voice", "circle", "photo", "video", "audio", "file", "sticker", "gif")
+    if (kind !in knownKinds) return "Неизвестный тип сообщения."
     if (peerId > 0 && peerId == user.id) return "Получатель не найден."
     if (peerId > 0 && groupId > 0) return "Укажите только один чат для отправки."
     if (files.size > 12) return "В одном сообщении можно отправить до 12 файлов."
     if (t.isEmpty() && files.isEmpty()) return "Напишите сообщение или прикрепите файл."
-    if (kind != "message" && (durationMs < 350 || durationMs > (if (kind == "circle") 60_500 else 300_500)))
+    if (kind in listOf("voice", "circle") && (durationMs < 350 || durationMs > (if (kind == "circle") 60_500 else 300_500)))
         return "Запись слишком короткая или превышает допустимую длину."
+    val inferredKinds = files.map { chatFileKind(it.second) }.distinct()
+    val effectiveKind = when {
+        kind != "message" -> kind
+        inferredKinds.size == 1 -> inferredKinds.first()
+        else -> "message"
+    }
     val now = Fmt.nowStr()
     val sender = "${user.lastName} ${user.firstName}".trim()
     return tx { db ->
@@ -171,11 +212,11 @@ fun Repo.sendMessage(
         }
         db.execSQL(
             """INSERT INTO messages
-               (user_id,recipient_id,group_id,sender_name,text,reply_to_id,reply_preview,created_at,kind,duration_ms)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+               (user_id,recipient_id,group_id,sender_name,text,reply_to_id,reply_preview,created_at,kind,duration_ms,forwarded_from)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             arrayOf(
                 user.id, if (peerId > 0) peerId else null, if (groupId > 0) groupId else null,
-                sender, t, replyTo, replyPreview, now, kind, durationMs,
+                sender, t, replyTo, replyPreview, now, effectiveKind, durationMs, forwardedFrom.take(160),
             ),
         )
         val messageId = db.scalar("SELECT last_insert_rowid()")
@@ -190,6 +231,110 @@ fun Repo.sendMessage(
         bumpChatRevision(db, user.id, peerId, groupId)
         null
     }
+}
+
+fun Repo.editChatMessage(
+    user: User,
+    messageId: Long,
+    text: String,
+    peerId: Long = 0,
+    groupId: Long = 0,
+): String? {
+    val t = text.trim().take(2000)
+    return tx { db ->
+        val (where, params) = chatWhere(user.id, peerId, groupId)
+        val msg = db.one("SELECT m.* FROM messages m WHERE m.id=? AND $where", listOf(messageId) + params)?.let { msgFrom(it) }
+            ?: return@tx "Сообщение недоступно."
+        if (msg.userId != user.id) return@tx "Редактировать можно только свои сообщения."
+        val hasFiles = db.scalar(
+            "SELECT COUNT(*) FROM attachments WHERE owner_type='message' AND owner_id=?",
+            messageId,
+        ) > 0
+        if (t.isEmpty() && !hasFiles) return@tx "Сообщение не может быть пустым."
+        db.execSQL(
+            "UPDATE messages SET text=?,edited_at=? WHERE id=?",
+            arrayOf(t, Fmt.nowStr(), messageId),
+        )
+        bumpChatRevision(db, user.id, peerId, groupId)
+        null
+    }
+}
+
+fun Repo.toggleChatReaction(
+    user: User,
+    messageId: Long,
+    reaction: String,
+    peerId: Long = 0,
+    groupId: Long = 0,
+): String? {
+    if (reaction.isEmpty() || reaction.length > 8) return "Недоступная реакция."
+    return tx { db ->
+        val (where, params) = chatWhere(user.id, peerId, groupId)
+        val queryArgs = listOf(messageId) + params
+        val exists = db.scalar(
+            "SELECT COUNT(*) FROM messages m WHERE m.id=? AND $where",
+            *queryArgs.toTypedArray(),
+        ) > 0
+        if (!exists) return@tx "Сообщение недоступно."
+        val current = db.one(
+            "SELECT reaction FROM message_reactions WHERE message_id=? AND user_id=?",
+            messageId, user.id,
+        )?.str(0)
+        if (current == reaction) {
+            db.execSQL("DELETE FROM message_reactions WHERE message_id=? AND user_id=?", arrayOf(messageId, user.id))
+        } else {
+            db.execSQL(
+                """INSERT INTO message_reactions(message_id,user_id,reaction,created_at) VALUES(?,?,?,?)
+                   ON CONFLICT(message_id,user_id) DO UPDATE SET reaction=excluded.reaction,created_at=excluded.created_at""",
+                arrayOf(messageId, user.id, reaction, Fmt.nowStr()),
+            )
+        }
+        bumpChatRevision(db, user.id, peerId, groupId)
+        null
+    }
+}
+
+fun Repo.setChatMessagePinned(
+    user: User,
+    messageId: Long,
+    pinned: Boolean,
+    peerId: Long = 0,
+    groupId: Long = 0,
+): String? = tx { db ->
+    val (where, params) = chatWhere(user.id, peerId, groupId)
+    val msg = db.one("SELECT m.* FROM messages m WHERE m.id=? AND $where", listOf(messageId) + params)?.let { msgFrom(it) }
+        ?: return@tx "Сообщение недоступно."
+    val allowed = when {
+        groupId > 0 -> {
+            val group = groupPayload(db, groupId, user.id)
+            group != null && (group.ownerId == user.id || user.isAdmin || msg.userId == user.id)
+        }
+        peerId > 0 -> msg.userId == user.id
+        else -> user.isAdmin || msg.userId == user.id
+    }
+    if (!allowed) return@tx "Закреплять сообщения может владелец чата или автор."
+    db.execSQL("UPDATE messages SET pinned=? WHERE id=?", arrayOf(if (pinned) 1 else 0, messageId))
+    bumpChatRevision(db, user.id, peerId, groupId)
+    null
+}
+
+fun Repo.forwardChatMessage(
+    user: User,
+    source: ChatMessage,
+    peerId: Long = 0,
+    groupId: Long = 0,
+): String? {
+    val files = source.files.map { it.origName to it.fileName }
+    return sendMessage(
+        user = user,
+        text = source.text,
+        peerId = peerId,
+        groupId = groupId,
+        kind = source.kind,
+        durationMs = source.durationMs,
+        files = files,
+        forwardedFrom = source.senderName,
+    )
 }
 
 // ---------- удаление сообщений ----------
@@ -229,6 +374,7 @@ fun Repo.deleteChatItems(db: SQLiteDatabase, ids: List<Long>, keepFiles: Boolean
         db.execSQL("DELETE FROM attachments WHERE owner_type='message' AND owner_id IN ($ph)", batch.toTypedArray())
     }
     db.execSQL("UPDATE messages SET reply_preview='',reply_to_id=NULL WHERE reply_to_id IN ($ph)", batch.toTypedArray())
+    db.execSQL("DELETE FROM message_reactions WHERE message_id IN ($ph)", batch.toTypedArray())
     if (removed.isNotEmpty()) {
         val drop = removed.joinToString(",") { "?" }
         db.execSQL("DELETE FROM messages WHERE id IN ($drop)", removed.toTypedArray())

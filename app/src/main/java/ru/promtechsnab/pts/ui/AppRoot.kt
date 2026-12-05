@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -127,27 +128,15 @@ fun AppRoot(vm: AppVm) {
                         IconButton(onClick = { vm.tab = "settings" }) {
                             Icon(Icons.Default.Settings, "Настройки", tint = pts.subtext)
                         }
-                        Box {
-                            IconButton(onClick = { vm.chatOpen = true }) {
-                                Icon(Icons.AutoMirrored.Filled.Chat, "Чаты", tint = pts.accent)
-                            }
-                            val total = unread?.total ?: 0
-                            if (total > 0) {
-                                Badge(
-                                    containerColor = DangerRed, contentColor = Color.White,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp),
-                                ) { Text(if (total > 99) "99+" else total.toString(), fontSize = 9.sp) }
-                            }
-                        }
                     },
                 )
             },
             floatingActionButton = {
-                if (vm.busy) {
-                    Box(Modifier.size(44.dp).clip(CircleShape).background(pts.card), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(24.dp), color = pts.accent, strokeWidth = 2.dp)
-                    }
-                }
+                ChatFloatingButton(
+                    unread = unread?.total ?: 0,
+                    busy = vm.busy,
+                    onClick = { vm.chatOpen = true },
+                )
             },
         ) { padding ->
             Column(
@@ -168,6 +157,44 @@ fun AppRoot(vm: AppVm) {
                     else -> TasksScreen(vm, vm.tab)
                 }
                 Spacer(Modifier.height(30.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatFloatingButton(unread: Int, busy: Boolean, onClick: () -> Unit) {
+    val pts = LocalPts.current
+    Box(
+        Modifier
+            .size(60.dp)
+            .shadow(10.dp, CircleShape)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(pts.menuFrom, pts.menuTo)))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                Modifier.size(25.dp),
+                color = Color.White,
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Icon(
+                Icons.AutoMirrored.Filled.Chat,
+                contentDescription = "Открыть чаты",
+                tint = Color.White,
+                modifier = Modifier.size(27.dp),
+            )
+        }
+        if (unread > 0) {
+            Badge(
+                containerColor = DangerRed,
+                contentColor = Color.White,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp),
+            ) {
+                Text(if (unread > 99) "99+" else unread.toString(), fontSize = 9.sp)
             }
         }
     }

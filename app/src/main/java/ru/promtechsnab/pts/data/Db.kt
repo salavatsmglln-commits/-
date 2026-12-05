@@ -12,7 +12,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION
 
     companion object {
         const val DB_NAME = "workshop_pro.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -100,6 +100,15 @@ class Db(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_messages_group ON messages(group_id,id)")
         addColumn(db, "messages", "kind", "TEXT NOT NULL DEFAULT 'message'")
         addColumn(db, "messages", "duration_ms", "INTEGER NOT NULL DEFAULT 0")
+        addColumn(db, "messages", "edited_at", "TEXT DEFAULT ''")
+        addColumn(db, "messages", "forwarded_from", "TEXT DEFAULT ''")
+        addColumn(db, "messages", "pinned", "INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS message_reactions (
+            message_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            reaction TEXT NOT NULL, created_at TEXT NOT NULL,
+            PRIMARY KEY(message_id,user_id))"""
+        )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id,id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_messages_dialog ON messages(user_id,recipient_id,id)")
         db.execSQL(

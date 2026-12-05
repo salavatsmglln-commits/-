@@ -80,6 +80,8 @@ class Repo(val context: Context) {
         groupId = c.lngOrNull("group_id"), senderName = c.str("sender_name"), text = c.str("text"),
         replyToId = c.lngOrNull("reply_to_id"), replyPreview = c.str("reply_preview"),
         createdAt = c.str("created_at"), kind = c.str("kind"), durationMs = c.lng("duration_ms"),
+        editedAt = c.str("edited_at"), forwardedFrom = c.str("forwarded_from"),
+        pinned = c.int("pinned") != 0,
     )
 
     // ---------- сессия / пользователи ----------

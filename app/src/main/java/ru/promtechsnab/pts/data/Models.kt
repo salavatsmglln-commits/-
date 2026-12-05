@@ -109,7 +109,14 @@ data class ChatMessage(
     val createdAt: String, val kind: String, val durationMs: Long,
     val files: List<Attachment> = emptyList(),
     val favorite: Boolean = false,
+    val editedAt: String = "",
+    val forwardedFrom: String = "",
+    val pinned: Boolean = false,
+    val reactions: List<ChatReaction> = emptyList(),
+    val myReaction: String = "",
 )
+
+data class ChatReaction(val emoji: String, val count: Int)
 
 data class ChatGroup(
     val id: Long, val name: String, val avatar: String, val ownerId: Long, val createdAt: String,
