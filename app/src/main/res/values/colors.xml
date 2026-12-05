@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pts_bg">#0E1621</color>
+    <color name="pts_card">#17212B</color>
+    <color name="pts_accent">#3390EC</color>
+    <color name="pts_icon_bg">#0E1621</color>
+</resources>
