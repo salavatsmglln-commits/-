@@ -2,7 +2,6 @@ package ru.promtechsnab.pts.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,7 +40,6 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -50,7 +48,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,25 +147,13 @@ fun AppRoot(vm: AppVm) {
             },
         ) { padding ->
             val swipeThreshold = with(LocalDensity.current) { 90.dp.toPx() }
-            val drag = remember { mutableFloatStateOf(0f) }
+            // Жест не перехватываем: шторка (основное меню) сама ловит свайп от левого края,
+            // а мы только смотрим, не свайпнули ли влево, чтобы открыть чат.
             Box(
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { drag.floatValue = 0f },
-                            onDragEnd = {
-                                if (drag.floatValue < -swipeThreshold) vm.chatOpen = true
-                                drag.floatValue = 0f
-                            },
-                            onDragCancel = { drag.floatValue = 0f },
-                            onHorizontalDrag = { change, amount ->
-                                change.consume()
-                                drag.floatValue += amount
-                            },
-                        )
-                    },
+                    .swipeObserver(swipeThreshold, onLeft = { vm.chatOpen = true }),
             ) {
                 Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -299,7 +284,7 @@ private fun DrawerContent(vm: AppVm, tabs: List<CustomTab>, counts: Counts, clos
             Text("Выйти", color = DangerRed, fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.height(16.dp))
-        Text("mobile-chat-v20", color = pts.subtext, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp))
+        Text("mobile-chat-v21", color = pts.subtext, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp))
     }
 }
 

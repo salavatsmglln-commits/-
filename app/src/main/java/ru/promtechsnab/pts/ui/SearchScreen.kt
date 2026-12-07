@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,16 +21,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,9 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,11 +52,19 @@ import ru.promtechsnab.pts.data.SearchHit
 import ru.promtechsnab.pts.data.globalSearch
 import ru.promtechsnab.pts.vm.AppVm
 
+private fun sectionIcon(section: String): ImageVector = when {
+    section.startsWith("Заказ") || section.startsWith("Заверш") || section == "Долг" -> Icons.Default.ShoppingCart
+    section == "Склад" -> Icons.Default.Inventory2
+    section == "Закуп" -> Icons.Default.LocalShipping
+    section == "Сотрудники" -> Icons.Default.Person
+    section == "График и табель" -> Icons.Default.Group
+    else -> Icons.Default.Storefront
+}
+
 /**
- * Сквозной поиск: ищет по всем разделам приложения, кроме чата.
- * Под названием найденного элемента чуть меньшим шрифтом подписан раздел.
+ * Сквозной поиск: по всем разделам, кроме чата.
+ * Результаты сгруппированы по разделам, под названием — раздел меньшим шрифтом.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(vm: AppVm) {
     val pts = LocalPts.current
@@ -65,81 +73,131 @@ fun SearchScreen(vm: AppVm) {
         if (query.trim().length < 2) emptyList() else vm.repo.globalSearch(query)
     }
     val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    Scaffold(
-        containerColor = pts.bg,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = pts.card, titleContentColor = pts.text,
-                ),
-                title = { Text("Поиск", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
-                navigationIcon = {
-                    IconButton(onClick = { vm.searchOpen = false }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = pts.text)
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+    Column(Modifier.fillMaxSize().background(pts.bg)) {
+        // ---------- шапка с полем поиска ----------
+        Row(
+            Modifier.fillMaxWidth().background(pts.card)
+                .padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(20.dp))
+                    .clickable { vm.searchOpen = false },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = pts.text, modifier = Modifier.size(20.dp)) }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(28.dp)).background(pts.card)
-                    .border(1.dp, pts.border, RoundedCornerShape(28.dp))
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                Modifier.weight(1f).heightIn(min = 42.dp)
+                    .clip(RoundedCornerShape(22.dp)).background(pts.chatControls)
+                    .border(1.dp, pts.border, RoundedCornerShape(22.dp))
+                    .padding(start = 12.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.Search, null, tint = pts.subtext, modifier = Modifier.size(21.dp))
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("Заказы, склад, закуп, заказчики, сотрудники…", color = pts.subtext, fontSize = 15.sp)
+                Icon(Icons.Default.Search, null, tint = pts.subtext, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                    if (query.isEmpty()) {
+                        Text("Заказы, склад, закуп, заказчики…", color = pts.subtext, fontSize = 15.sp)
+                    }
                     BasicTextField(
-                        value = query, onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = pts.text),
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Search),
+                        value = query, onValueChange = { query = it }, singleLine = true,
+                        textStyle = TextStyle(color = pts.text, fontSize = 15.sp),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
                 }
                 if (query.isNotEmpty()) {
-                    Icon(
-                        Icons.Default.Close, "Очистить", tint = pts.subtext,
-                        modifier = Modifier.size(20.dp).clickable { query = "" },
+                    Box(
+                        Modifier.size(32.dp).clip(RoundedCornerShape(16.dp)).clickable { query = "" },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Default.Close, "Очистить", tint = pts.subtext, modifier = Modifier.size(16.dp)) }
+                }
+            }
+        }
+
+        when {
+            query.trim().length < 2 -> EmptySearchHint()
+            hits == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = pts.accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+            }
+            hits.isEmpty() -> Box(
+                Modifier.fillMaxSize().padding(28.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Search, null, tint = pts.subtext, modifier = Modifier.size(38.dp))
+                    Spacer(Modifier.size(10.dp))
+                    Text("Ничего не найдено", color = pts.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Попробуйте другое слово — поиск идёт по названиям, заказчикам и комментариям.",
+                        color = pts.subtext, fontSize = 12.5.sp,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
-
-            when {
-                query.trim().length < 2 -> Box(
-                    Modifier.fillMaxSize().padding(28.dp),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    Text(
-                        "Введите минимум два символа. Чат в поиск не входит.",
-                        color = pts.subtext, fontSize = 13.sp,
-                    )
-                }
-                hits == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = pts.accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-                }
-                hits.isEmpty() -> Box(
-                    Modifier.fillMaxSize().padding(28.dp),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    Text("Ничего не найдено", color = pts.subtext, fontSize = 14.sp)
-                }
-                else -> {
-                    keyboard?.hide()
-                    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
-                        items(hits, key = { "${it.section}|${it.tab}|${it.title}|${it.detail}" }) { hit ->
+            else -> {
+                val grouped = remember(hits) { hits.groupBy { it.section } }
+                LazyColumn(Modifier.fillMaxSize()) {
+                    grouped.forEach { (section, rows) ->
+                        item(key = "head-$section") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    sectionIcon(section), null, tint = pts.subtext,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    section.uppercase(), color = pts.subtext, fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp,
+                                )
+                            }
+                        }
+                        items(rows, key = { "$section|${it.tab}|${it.title}|${it.detail}|${it.query}" }) { hit ->
                             SearchRow(hit) { vm.openSection(hit.tab, hit.query) }
                         }
-                        item { SpacerH(24) }
                     }
+                    item { Spacer(Modifier.size(24.dp)) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptySearchHint() {
+    val pts = LocalPts.current
+    val sections = listOf(
+        "Заказы" to Icons.Default.ShoppingCart,
+        "Заказчики и изделия" to Icons.Default.Storefront,
+        "Склад" to Icons.Default.Inventory2,
+        "Закуп" to Icons.Default.LocalShipping,
+        "Сотрудники" to Icons.Default.Person,
+        "График и табель" to Icons.Default.Group,
+    )
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 26.dp)) {
+        Text(
+            "Введите минимум два символа", color = pts.text,
+            fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            "Чат в общий поиск не входит — для него есть отдельный поиск внутри мессенджера.",
+            color = pts.subtext, fontSize = 12.5.sp, modifier = Modifier.padding(top = 4.dp, bottom = 18.dp),
+        )
+        sections.forEach { (label, icon) ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(30.dp).clip(RoundedCornerShape(9.dp))
+                        .background(pts.card).border(1.dp, pts.border, RoundedCornerShape(9.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(icon, null, tint = pts.subtext, modifier = Modifier.size(16.dp)) }
+                Spacer(Modifier.width(10.dp))
+                Text(label, color = pts.subtext, fontSize = 13.5.sp)
             }
         }
     }
@@ -148,27 +206,34 @@ fun SearchScreen(vm: AppVm) {
 @Composable
 private fun SearchRow(hit: SearchHit, onClick: () -> Unit) {
     val pts = LocalPts.current
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(12.dp)).background(pts.card)
-            .border(1.dp, pts.border, RoundedCornerShape(12.dp))
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(13.dp))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        Text(
-            hit.title.ifEmpty { "Без названия" }, color = pts.text,
-            fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(2.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(hit.section, color = pts.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            if (hit.detail.isNotBlank()) {
-                Text("·", color = pts.subtext, fontSize = 12.sp)
-                Text(
-                    hit.detail, color = pts.subtext, fontSize = 12.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                .background(pts.card).border(1.dp, pts.border, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(sectionIcon(hit.section), null, tint = pts.accent, modifier = Modifier.size(19.dp)) }
+        Column(Modifier.weight(1f)) {
+            Text(
+                hit.title.ifEmpty { "Без названия" }, color = pts.text,
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(hit.section, color = pts.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                if (hit.detail.isNotBlank()) {
+                    Text(" · ", color = pts.subtext, fontSize = 12.sp)
+                    Text(
+                        hit.detail, color = pts.subtext, fontSize = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
