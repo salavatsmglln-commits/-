@@ -12,7 +12,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION
 
     companion object {
         const val DB_NAME = "workshop_pro.db"
-        const val DB_VERSION = 2
+        const val DB_VERSION = 3
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -38,6 +38,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION
     }
 
     private fun createSchema(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS pts_chat_pins (user_id INTEGER NOT NULL, scope_key TEXT NOT NULL, PRIMARY KEY(user_id,scope_key))")
         db.execSQL(
             """CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
