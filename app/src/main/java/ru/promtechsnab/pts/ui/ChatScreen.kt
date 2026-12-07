@@ -8,6 +8,45 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import java.nio.ByteOrder
+import kotlin.math.abs
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+import ru.promtechsnab.pts.data.ChatReaction
+import ru.promtechsnab.pts.data.chatScopeKey
+import ru.promtechsnab.pts.data.chatDisplayState
+import ru.promtechsnab.pts.data.toggleChatReaction
+import ru.promtechsnab.pts.data.setChatMessagePinned
+import ru.promtechsnab.pts.data.pinnedChats
+import ru.promtechsnab.pts.data.toggleChatPin
+import androidx.compose.foundation.text.BasicTextField
+import java.time.LocalDateTime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -165,6 +204,12 @@ fun ChatRoot(vm: AppVm) {
 }
 
 // ---------------- Список чатов ----------------
+private data class ChatListItem(val key: String, val title: String, val subtitle: String, val time: String,
+    val unread: Int, val muted: Boolean, val peer: ChatPeer? = null, val group: ChatGroup? = null)
+private fun chatTimeKey(value: String): LocalDateTime = try {
+    LocalDateTime.parse(value, DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
+} catch (_: Exception) { try { LocalDateTime.parse(value.replace(' ', 'T')) } catch (_: Exception) { LocalDateTime.MIN } }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatListScreen(vm: AppVm, tick: Long, go: (ChatNav) -> Unit) {
@@ -175,68 +220,58 @@ private fun ChatListScreen(vm: AppVm, tick: Long, go: (ChatNav) -> Unit) {
     val groups = rememberLoaded(vm.revision, tick) { vm.repo.groupSummaries(user.id) } ?: emptyList()
     val peers = rememberLoaded(vm.revision, tick) { vm.repo.chatPeers(user.id) } ?: emptyList()
 
+    val pins = rememberLoaded(vm.revision, tick) { vm.repo.pinnedChats(user.id) } ?: emptySet()
+    var query by remember { mutableStateOf("") }
+    val rows = buildList {
+        add(ChatListItem("general", "Общий чат", general?.let { vm.repo.chatExcerpt(it) } ?: "Сообщения всего цеха", general?.createdAt ?: "", unread?.general ?: 0, false))
+        groups.forEach { g -> add(ChatListItem("group:${g.id}", g.name, g.lastMessage?.let { "${it.senderName}: ${vm.repo.chatExcerpt(it)}" } ?: "Группа · ${g.memberIds.size}", g.lastMessage?.createdAt ?: "", g.unread, g.muted, group = g)) }
+        peers.forEach { p -> add(ChatListItem("dm:${p.user.id}", p.user.fullName, p.lastMessage?.let { vm.repo.chatExcerpt(it) } ?: p.user.position, p.lastMessage?.createdAt ?: "", p.unread, p.muted, peer = p)) }
+    }.filter { it.title.contains(query.trim(), ignoreCase = true) || it.subtitle.contains(query.trim(), ignoreCase = true) }
+        .sortedWith(compareByDescending<ChatListItem> { it.key in pins }.thenByDescending { chatTimeKey(it.time) })
     Column(Modifier.fillMaxSize().background(pts.chatBg)) {
         TopAppBar(
             colors = TopAppBarDefaults.topAppBarColors(containerColor = pts.chatPane, titleContentColor = pts.chatText),
-            title = { Text("Чаты", fontWeight = FontWeight.Bold) },
-            navigationIcon = {
-                IconButton(onClick = { vm.chatOpen = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = pts.chatText) }
-            },
+            title = { Text("Чаты", fontWeight = FontWeight.Bold, fontSize = 20.sp) },
+            navigationIcon = { IconButton(onClick = { vm.chatOpen = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = pts.chatText) } },
             actions = {
-                IconButton(onClick = { go(ChatNav.Search) }) { Icon(Icons.Default.Search, "Поиск", tint = pts.chatText) }
                 IconButton(onClick = { go(ChatNav.Favorites) }) { Icon(Icons.Default.Star, "Избранное", tint = pts.chatText) }
+                IconButton(onClick = { go(ChatNav.NewChat) }) { Icon(Icons.AutoMirrored.Filled.Send, "Новый чат", tint = pts.chatText) }
+                IconButton(onClick = { go(ChatNav.NewGroup) }) { Icon(Icons.Default.Group, "Новая группа", tint = pts.chatText) }
             },
         )
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(28.dp)).background(pts.chatControls)
-                .clickable { go(ChatNav.Search) }.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).clip(RoundedCornerShape(28.dp)).background(pts.chatControls).padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Search, null, tint = pts.subtext, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(12.dp))
-            Text("Поиск сообщений", color = pts.subtext, fontSize = 16.sp)
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text("Поиск чатов", color = pts.subtext, fontSize = 16.sp)
+                BasicTextField(query, { query = it }, singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = pts.chatText), modifier = Modifier.fillMaxWidth())
+            }
+            if (query.isNotEmpty()) Icon(Icons.Default.Close, "Очистить", tint = pts.subtext, modifier = Modifier.size(20.dp).clickable { query = "" })
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Все чаты", color = pts.accent, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(pts.chatControls).padding(horizontal = 18.dp, vertical = 8.dp))
+            Spacer(Modifier.weight(1f))
+            Text("Поиск сообщений", color = pts.accent, fontSize = 13.sp, modifier = Modifier.clickable { go(ChatNav.Search) }.padding(8.dp))
         }
         LazyColumn(Modifier.fillMaxSize()) {
-            item {
-                ChatListRow(
-                    title = "Общий чат", subtitle = general?.let { vm.repo.chatExcerpt(it) } ?: "Сообщения всего цеха",
-                    time = general?.createdAt ?: "", unread = unread?.general ?: 0,
-                    avatarContent = { Box(Modifier.size(54.dp).clip(CircleShape).background(Brush.linearGradient(listOf(pts.menuFrom, pts.menuTo))), contentAlignment = Alignment.Center) { Icon(Icons.Default.Group, null, tint = Color.White) } },
-                ) { go(ChatNav.Conv()) }
+            items(rows, key = { it.key }) { row ->
+                ChatListRow(title = row.title, subtitle = row.subtitle, time = row.time, unread = row.unread, muted = row.muted, pinned = row.key in pins,
+                    avatarContent = {
+                        when {
+                            row.peer != null -> Avatar(row.peer.user, 54)
+                            row.group != null -> AvatarName(row.group.name, row.group.id, row.group.avatar, 54)
+                            else -> Box(Modifier.size(54.dp).clip(CircleShape).background(Brush.linearGradient(listOf(pts.menuFrom, pts.menuTo))), contentAlignment = Alignment.Center) { Icon(Icons.Default.Group, null, tint = Color.White) }
+                        }
+                    }) { go(if (row.peer != null) ChatNav.Conv(peerId = row.peer.user.id) else if (row.group != null) ChatNav.Conv(groupId = row.group.id) else ChatNav.Conv()) }
             }
-            if (groups.isNotEmpty()) item { SectionLabel("Группы") }
-            items(groups, key = { "g${it.id}" }) { g ->
-                ChatListRow(
-                    title = g.name, subtitle = g.lastMessage?.let { "${it.senderName}: ${vm.repo.chatExcerpt(it)}" } ?: "Группа · ${g.memberIds.size}",
-                    time = g.lastMessage?.createdAt ?: "", unread = g.unread, muted = g.muted,
-                    avatarContent = { AvatarName(g.name, g.id, g.avatar, 54) },
-                ) { go(ChatNav.Conv(groupId = g.id)) }
-            }
-            item { SectionLabel("Личные") }
-            if (peers.isEmpty()) item { Text("Начните переписку с коллегой.", color = pts.subtext, fontSize = 13.sp, modifier = Modifier.padding(8.dp)) }
-            items(peers, key = { "p${it.user.id}" }) { p ->
-                ChatListRow(
-                    title = p.user.fullName, subtitle = p.lastMessage?.let { vm.repo.chatExcerpt(it) } ?: p.user.position,
-                    time = p.lastMessage?.createdAt ?: "", unread = p.unread, muted = p.muted,
-                    avatarContent = { Avatar(p.user, 54) },
-                ) { go(ChatNav.Conv(peerId = p.user.id)) }
-            }
-            item {
-                SpacerH(10)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    PtsButton("✏ Написать", onClick = { go(ChatNav.NewChat) }, modifier = Modifier.weight(1f))
-                    PtsButton("👥 Группа", onClick = { go(ChatNav.NewGroup) }, modifier = Modifier.weight(1f))
-                }
-                SpacerH(20)
-            }
+            if (rows.isEmpty()) item { Text("Ничего не найдено", color = pts.subtext, modifier = Modifier.padding(24.dp)) }
         }
     }
 }
 
 @Composable
 private fun ChatListRow(
-    title: String, subtitle: String, time: String, unread: Int, muted: Boolean = false,
+    title: String, subtitle: String, time: String, unread: Int, muted: Boolean = false, pinned: Boolean = false,
     avatarContent: @Composable () -> Unit, onClick: () -> Unit,
 ) {
     val pts = LocalPts.current
@@ -255,7 +290,10 @@ private fun ChatListRow(
         }
         Spacer(Modifier.width(6.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Text(time.takeLast(5), color = pts.subtext, fontSize = 10.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (pinned) Icon(Icons.Default.PushPin, "Закреплён", tint = pts.subtext, modifier = Modifier.size(13.dp))
+                Text(time.takeLast(5), color = pts.subtext, fontSize = 11.sp)
+            }
             if (unread > 0) {
                 SpacerH(3)
                 Box(Modifier.clip(CircleShape).background(pts.accent).padding(horizontal = 7.dp, vertical = 2.dp)) {
@@ -283,6 +321,9 @@ private fun ConversationScreen(
     val peer = window?.peer
     val group = window?.group
     val muted = rememberLoaded(vm.revision, tick) { vm.repo.isChatMuted(user.id, peerId, groupId) } ?: false
+    val extras = rememberLoaded(vm.revision, tick, peerId, groupId) { vm.repo.chatDisplayState(user.id, peerId, groupId) }
+    val pinnedChats = rememberLoaded(vm.revision, tick) { vm.repo.pinnedChats(user.id) } ?: emptySet()
+    val scope = vm.repo.chatScopeKey(peerId, groupId)
     var reply by remember { mutableStateOf<ChatMessage?>(null) }
     var text by remember { mutableStateOf("") }
     var attach by remember { mutableStateOf<List<Uri>>(emptyList()) }
@@ -291,6 +332,7 @@ private fun ConversationScreen(
     var confirmDeleteChat by remember { mutableStateOf(false) }
     var msgMenu by remember { mutableStateOf<ChatMessage?>(null) }
     val listState = rememberLazyListState()
+    val chatScope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attach = attach + it }
 
     // Голосовые сообщения
@@ -348,6 +390,7 @@ private fun ConversationScreen(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Ещё", tint = pts.chatText) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = pts.chatPane) {
                         if (groupId > 0) DropdownMenuItem(text = { Text("О группе", color = pts.chatText) }, onClick = { menu = false; go(ChatNav.GroupInfo(groupId)) })
+                        DropdownMenuItem(text = { Text(if (scope in pinnedChats) "Открепить чат" else "Закрепить чат", color = pts.chatText) }, onClick = { menu = false; vm.act { vm.repo.toggleChatPin(user.id, peerId, groupId) } })
                         DropdownMenuItem(text = { Text("Очистить историю", color = pts.chatText) }, onClick = { menu = false; confirmClear = true })
                         if (peerId > 0) DropdownMenuItem(text = { Text("Удалить чат", color = DangerRed) }, onClick = { menu = false; confirmDeleteChat = true })
                         if (peerId > 0) DropdownMenuItem(text = { Text("Файлы чата", color = pts.chatText) }, onClick = {
@@ -362,6 +405,21 @@ private fun ConversationScreen(
             },
         )
 
+        val pinned = extras?.pinnedMessage
+        if (pinned != null) {
+            Row(Modifier.fillMaxWidth().background(pts.chatPane).clickable {
+                val index = messages.indexOfFirst { it.id == pinned.id }
+                if (index >= 0) chatScope.launch { listState.animateScrollToItem(index) } else vm.notify("Закреплённое сообщение находится вне загруженной истории.")
+            }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.PushPin, null, tint = pts.accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Закреплённое сообщение", color = pts.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(vm.repo.chatExcerpt(pinned), color = pts.chatText, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = { vm.actMsg { vm.repo.setChatMessagePinned(user, pinned.id, false, peerId, groupId) } }) { Icon(Icons.Default.Close, "Открепить", tint = pts.subtext) }
+            }
+        }
         LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp)) {
             items(messages.size, key = { messages[it].id }) { index ->
                 val m = messages[index]
@@ -370,7 +428,14 @@ private fun ConversationScreen(
                     ChatDayLabel(day)
                 }
                 MessageBubble(
-                    vm, m, user, showSender = peerId == 0,
+                    vm, m, user, showSender = peerId == 0L,
+                    readState = if (m.userId == user.id && extras != null) when {
+                        peerId > 0 -> extras.peerReadId >= m.id
+                        groupId > 0 -> m.id in extras.groupReadIds
+                        else -> null
+                    } else null,
+                    reactions = m.reactions, myReaction = m.myReaction,
+                    onReaction = { emoji -> vm.actMsg { vm.repo.toggleChatReaction(user, m.id, emoji, peerId, groupId) } },
                     onClick = { msgMenu = m }, onReply = { reply = m },
                 )
             }
@@ -424,7 +489,7 @@ private fun ConversationScreen(
             }
         } else {
             Row(
-                Modifier.fillMaxWidth().background(pts.chatControls).padding(horizontal = 8.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().background(pts.chatBg).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { picker.launch(arrayOf("*/*")) }) { Icon(Icons.Default.AttachFile, "Файл", tint = pts.subtext) }
@@ -433,9 +498,9 @@ private fun ConversationScreen(
                     placeholder = { Text("Сообщение…", color = pts.subtext, fontSize = 14.sp) },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = pts.chatText),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = pts.accent, unfocusedBorderColor = Color.Transparent,
+                        focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent,
                         cursorColor = pts.accent, focusedTextColor = pts.chatText, unfocusedTextColor = pts.chatText,
-                        focusedContainerColor = pts.chatBg, unfocusedContainerColor = pts.chatBg,
+                        focusedContainerColor = pts.chatControls, unfocusedContainerColor = pts.chatControls,
                     ),
                     shape = RoundedCornerShape(20.dp),
                     maxLines = 4,
@@ -446,7 +511,7 @@ private fun ConversationScreen(
                         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                             startRecording(ctx) { rec, f -> recorder = rec; recFile = f; recStart = System.currentTimeMillis() }
                         } else audioPerm.launch(Manifest.permission.RECORD_AUDIO)
-                    }) { Icon(Icons.Default.Mic, "Голосовое", tint = pts.accent) }
+                    }, modifier = Modifier.padding(start = 4.dp).size(48.dp).clip(CircleShape).background(pts.accent)) { Icon(Icons.Default.Mic, "Голосовое", tint = Color.White) }
                 } else {
                     IconButton(onClick = {
                         val t = text; val f = attach; val r = reply?.id ?: 0
@@ -455,7 +520,7 @@ private fun ConversationScreen(
                             val saved = FilesUtil.saveUploads(ctx, f)
                             vm.repo.sendMessage(user, t, peerId, groupId, r, "message", 0, saved)
                         }
-                    }) { Icon(Icons.AutoMirrored.Filled.Send, "Отправить", tint = pts.accent) }
+                    }, modifier = Modifier.padding(start = 4.dp).size(48.dp).clip(CircleShape).background(pts.accent)) { Icon(Icons.AutoMirrored.Filled.Send, "Отправить", tint = Color.White) }
                 }
             }
         }
@@ -470,6 +535,16 @@ private fun ConversationScreen(
             title = { Text(m.senderName, color = pts.chatText, fontSize = 15.sp) },
             text = {
                 Column {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        listOf("👍", "❤️", "🔥", "😂", "😮", "👎").forEach { emoji ->
+                            Text(emoji, fontSize = 23.sp, modifier = Modifier.clickable {
+                                vm.actMsg { vm.repo.toggleChatReaction(user, m.id, emoji, peerId, groupId) }; msgMenu = null
+                            }.padding(4.dp))
+                        }
+                    }
+                    DropdownMenuItem(text = { Text(if (m.pinned) "📌 Открепить сообщение" else "📌 Закрепить сообщение", color = pts.chatText) }, onClick = {
+                        vm.actMsg { vm.repo.setChatMessagePinned(user, m.id, !m.pinned, peerId, groupId) }; msgMenu = null
+                    })
                     DropdownMenuItem(text = { Text("↩ Ответить", color = pts.chatText) }, onClick = { reply = m; msgMenu = null })
                     DropdownMenuItem(
                         text = { Text(if (m.favorite) "★ Убрать из избранного" else "☆ В избранное", color = pts.chatText) },
@@ -536,21 +611,43 @@ private fun ChatDayLabel(day: String) {
     }
 }
 
+private class MessageTailShape(private val mine: Boolean) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val w = size.width; val h = size.height
+        val r = minOf(with(density) { 16.dp.toPx() }, w / 4, h / 4)
+        val t = minOf(with(density) { 6.dp.toPx() }, w / 8)
+        val left = if (mine) 0f else t
+        val right = if (mine) w - t else w
+        val p = Path().apply {
+            moveTo(left + r, 0f); lineTo(right - r, 0f); quadraticTo(right, 0f, right, r)
+            lineTo(right, h - r)
+            if (mine) { quadraticTo(right, h - t, w, h); lineTo(right - r, h) }
+            else quadraticTo(right, h, right - r, h)
+            lineTo(left + r, h)
+            if (!mine) { lineTo(0f, h); quadraticTo(left, h - t, left, h - r) }
+            else quadraticTo(left, h, left, h - r)
+            lineTo(left, r); quadraticTo(left, 0f, left + r, 0f); close()
+        }
+        return Outline.Generic(p)
+    }
+}
+
 /** Пузырь сообщения: входящие слева, исходящие справа с градиентом. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(vm: AppVm, m: ChatMessage, user: User, showSender: Boolean, onClick: () -> Unit, onReply: () -> Unit) {
+private fun MessageBubble(vm: AppVm, m: ChatMessage, user: User, showSender: Boolean, readState: Boolean?, reactions: List<ChatReaction>, myReaction: String, onReaction: (String) -> Unit, onClick: () -> Unit, onReply: () -> Unit) {
     val pts = LocalPts.current
     val threshold = with(LocalDensity.current) { 64.dp.toPx() }
     var drag by remember(m.id) { mutableStateOf(0f) }
     val ctx = LocalContext.current
+    val animatedDrag by animateFloatAsState(drag.coerceAtMost(threshold * 1.3f), label = "reply swipe")
     val mine = m.userId == user.id
     val bubbleBg = if (mine) Brush.linearGradient(listOf(pts.chatOutFrom, pts.chatOutTo))
     else Brush.linearGradient(listOf(pts.chatIncoming, pts.chatIncoming))
     val textColor = if (mine) pts.chatOutText else pts.chatText
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
         Column(
-            Modifier.fillMaxWidth(0.82f)
+            Modifier.widthIn(max = 310.dp).offset { IntOffset(animatedDrag.roundToInt(), 0) }.animateContentSize()
                 .pointerInput(m.id, threshold) {
                     detectHorizontalDragGestures(
                         onDragEnd = { if (drag > threshold) onReply(); drag = 0f },
@@ -561,8 +658,8 @@ private fun MessageBubble(vm: AppVm, m: ChatMessage, user: User, showSender: Boo
                         },
                     )
                 }
-                .clip(if (mine) RoundedCornerShape(18.dp, 18.dp, 3.dp, 18.dp) else RoundedCornerShape(18.dp, 18.dp, 18.dp, 3.dp)).background(bubbleBg)
-                .combinedClickable(onClick = onClick, onLongClick = onClick)
+                .clip(MessageTailShape(mine)).background(bubbleBg)
+                .combinedClickable(onClick = onClick, onLongClick = onClick, onDoubleClick = { onReaction("👍") })
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             if (!mine && showSender) Text(m.senderName, color = pts.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -576,7 +673,7 @@ private fun MessageBubble(vm: AppVm, m: ChatMessage, user: User, showSender: Boo
             m.files.forEach { f ->
                 val kind = vm.repo.chatFileKind(f.fileName, m.kind)
                 when (kind) {
-                    "image" -> AsyncImage(
+                    "photo", "gif" -> AsyncImage(
                         model = File(FilesUtil.uploadsDir(ctx), f.fileName), contentDescription = f.origName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(10.dp))
@@ -596,48 +693,136 @@ private fun MessageBubble(vm: AppVm, m: ChatMessage, user: User, showSender: Boo
                 }
             }
             if (m.text.isNotEmpty()) Text(m.text, color = textColor, fontSize = 14.sp)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+            if (reactions.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 5.dp)) {
+                    reactions.forEach { reaction ->
+                        Text("${reaction.emoji} ${reaction.count}", fontSize = 12.sp, color = textColor,
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (reaction.emoji == myReaction) pts.accent.copy(alpha = .5f) else textColor.copy(alpha = .12f))
+                                .clickable { onReaction(reaction.emoji) }.padding(horizontal = 7.dp, vertical = 3.dp))
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End, modifier = Modifier.align(Alignment.End)) {
                 if (m.favorite) Icon(Icons.Default.Star, null, tint = StatusWork, modifier = Modifier.size(12.dp))
                 Text(m.createdAt.takeLast(5), color = textColor.copy(alpha = 0.6f), fontSize = 10.sp)
+                if (readState != null) {
+                    Spacer(Modifier.width(3.dp))
+                    Icon(if (readState) Icons.Default.DoneAll else Icons.Default.Check, if (readState) "Прочитано" else "Отправлено", tint = textColor.copy(alpha = .8f), modifier = Modifier.size(16.dp))
+                }
             }
         }
     }
 }
 
-/** Плеер голосового сообщения. */
+/** Пики вычисляются из декодированного аудио, а не генерируются случайно. */
+private fun audioPeaks(path: String): List<Float> {
+    val extractor = MediaExtractor()
+    var codec: MediaCodec? = null
+    try {
+        extractor.setDataSource(path)
+        val track = (0 until extractor.trackCount).firstOrNull {
+            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+        } ?: return emptyList()
+        extractor.selectTrack(track)
+        val format = extractor.getTrackFormat(track)
+        val duration = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
+        if (duration <= 0) return emptyList()
+        val mime = format.getString(MediaFormat.KEY_MIME) ?: return emptyList()
+        val decoder = MediaCodec.createDecoderByType(mime)
+        codec = decoder
+        decoder.configure(format, null, null, 0)
+        decoder.start()
+        val peaks = FloatArray(48)
+        val info = MediaCodec.BufferInfo()
+        var inputDone = false
+        var outputDone = false
+        var idle = 0
+        while (!outputDone && idle < 500) {
+            if (!inputDone) {
+                val index = decoder.dequeueInputBuffer(10_000)
+                if (index >= 0) {
+                    val input = decoder.getInputBuffer(index)!!
+                    val n = extractor.readSampleData(input, 0)
+                    if (n < 0) {
+                        decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        decoder.queueInputBuffer(index, 0, n, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+            val out = decoder.dequeueOutputBuffer(info, 10_000)
+            if (out >= 0) {
+                idle = 0
+                val buffer = decoder.getOutputBuffer(out)
+                if (buffer != null && info.size > 1) {
+                    buffer.position(info.offset); buffer.limit(info.offset + info.size)
+                    buffer.order(ByteOrder.nativeOrder())
+                    val shorts = buffer.asShortBuffer()
+                    var peak = 0f
+                    while (shorts.hasRemaining()) peak = maxOf(peak, abs(shorts.get().toInt()) / 32768f)
+                    val bin = ((info.presentationTimeUs.coerceAtLeast(0) * peaks.size) / duration).toInt().coerceIn(0, peaks.lastIndex)
+                    peaks[bin] = maxOf(peaks[bin], peak)
+                }
+                decoder.releaseOutputBuffer(out, false)
+                outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+            } else idle++
+        }
+        val max = peaks.maxOrNull()?.takeIf { it > 0f } ?: 1f
+        return peaks.map { (it / max).coerceIn(.08f, 1f) }
+    } catch (_: Exception) { return emptyList() }
+    finally { try { codec?.stop() } catch (_: Exception) {}; try { codec?.release() } catch (_: Exception) {}; extractor.release() }
+}
+
 @Composable
 private fun VoicePlayer(fileName: String, durationMs: Long, textColor: Color, accent: Color) {
     val ctx = LocalContext.current
-    var playing by remember { mutableStateOf(false) }
-    val player = remember { mutableStateOf<MediaPlayer?>(null) }
-    DisposableEffect(fileName) {
-        onDispose { player.value?.release(); player.value = null }
+    val file = remember(fileName) { File(FilesUtil.uploadsDir(ctx), fileName) }
+    val peaks by produceState(initialValue = emptyList<Float>(), fileName) {
+        value = withContext(Dispatchers.IO) { audioPeaks(file.absolutePath) }
     }
-    Row(
-        Modifier.padding(vertical = 3.dp).clip(RoundedCornerShape(20.dp))
-            .background(textColor.copy(alpha = 0.08f))
-            .clickable {
-                if (playing) {
-                    player.value?.pause(); playing = false
-                } else {
-                    try {
-                        if (player.value == null) {
-                            player.value = MediaPlayer().apply {
-                                setDataSource(File(FilesUtil.uploadsDir(ctx), fileName).absolutePath)
-                                prepare()
-                                setOnCompletionListener { playing = false }
-                            }
-                        }
-                        player.value?.start(); playing = true
-                    } catch (_: Exception) {
-                    }
+    var playing by remember(fileName) { mutableStateOf(false) }
+    var progress by remember(fileName) { mutableStateOf(0f) }
+    val player = remember(fileName) { mutableStateOf<MediaPlayer?>(null) }
+    DisposableEffect(fileName) { onDispose { player.value?.release(); player.value = null } }
+    LaunchedEffect(playing) {
+        while (playing) {
+            val p = player.value
+            if (p != null) progress = try { p.currentPosition.toFloat() / p.duration.coerceAtLeast(1) } catch (_: Exception) { 0f }
+            delay(100)
+        }
+    }
+    Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = {
+            if (playing) { player.value?.pause(); playing = false }
+            else try {
+                if (player.value == null) player.value = MediaPlayer().apply {
+                    setDataSource(file.absolutePath); prepare()
+                    setOnCompletionListener { playing = false; progress = 0f; it.seekTo(0) }
                 }
-            }.padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, null, tint = accent, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("🎤 ${Fmt.fmtNum(durationMs / 1000.0)} с", color = textColor, fontSize = 12.sp)
+                player.value?.start(); playing = true
+            } catch (_: Exception) { playing = false }
+        }, modifier = Modifier.size(40.dp).clip(CircleShape).background(accent)) {
+            Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Пауза" else "Воспроизвести", tint = Color.White)
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            if (peaks.isNotEmpty()) Canvas(Modifier.fillMaxWidth().height(26.dp).pointerInput(fileName) {
+                detectTapGestures { pos ->
+                    val fraction = (pos.x / size.width).coerceIn(0f, 1f)
+                    player.value?.let { p -> try { p.seekTo((p.duration * fraction).toInt()); progress = fraction } catch (_: Exception) {} }
+                }
+            }) {
+                val step = size.width / peaks.size
+                peaks.forEachIndexed { i, v ->
+                    val h = (v * size.height).coerceAtLeast(3.dp.toPx())
+                    drawLine(if (i.toFloat() / peaks.size < progress) accent else textColor.copy(alpha = .5f), Offset(step * (i + .5f), (size.height - h) / 2), Offset(step * (i + .5f), (size.height + h) / 2), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                }
+            } else Text("Аудиозапись", color = textColor, fontSize = 12.sp)
+            val seconds = (durationMs / 1000).coerceAtLeast(0)
+            Text("%d:%02d".format(seconds / 60, seconds % 60), color = textColor.copy(alpha = .7f), fontSize = 11.sp)
+        }
     }
 }
 
