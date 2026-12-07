@@ -41,7 +41,9 @@ fun StockScreen(vm: AppVm) {
     val user = vm.user ?: return
     val pts = LocalPts.current
     val ctx = LocalContext.current
-    val items = rememberLoaded(vm.revision) { vm.repo.stockItems() } ?: emptyList()
+    val allItems = rememberLoaded(vm.revision) { vm.repo.stockItems() } ?: emptyList()
+    val q = vm.sectionQuery
+    val items = if (q.isBlank()) allItems else allItems.filter { it.title.contains(q, true) || it.comment.contains(q, true) }
     val settings = rememberLoaded(vm.revision) { vm.repo.settings() } ?: ru.promtechsnab.pts.data.AppSettings()
 
     PageTitle("Склад")

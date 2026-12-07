@@ -12,8 +12,8 @@ android {
         applicationId = "ru.promtechsnab.pts"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "mobile-chat-v19"
+        versionCode = 20
+        versionName = "mobile-chat-v20"
         vectorDrawables { useSupportLibrary = true }
     }
 

@@ -2,7 +2,7 @@ package ru.promtechsnab.pts.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,11 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,7 +29,6 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -42,15 +41,17 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,7 +63,10 @@ import ru.promtechsnab.pts.data.chatUnread
 import ru.promtechsnab.pts.data.customTabs
 import ru.promtechsnab.pts.vm.AppVm
 
-/** Корень приложения: меню-шторка (сайбар), сводка, разделы, чат. */
+/**
+ * Корень приложения: меню-шторка (сайбар), разделы, сквозной поиск и чат.
+ * Свайп влево по рабочей области открывает мессенджер.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppRoot(vm: AppVm) {
@@ -89,9 +93,15 @@ fun AppRoot(vm: AppVm) {
         return
     }
 
+    if (vm.searchOpen) {
+        SearchScreen(vm)
+        return
+    }
+
     val counts = rememberLoaded(vm.revision) { vm.repo.counts() } ?: Counts(0, 0, 0, 0, 0, 0, 0)
     val tabs = rememberLoaded(vm.revision) { vm.repo.customTabs() } ?: emptyList()
     val unread = rememberLoaded(vm.revision, user.id) { vm.repo.chatUnread(user.id) }
+    val sectionTitle = remember(vm.tab, tabs) { sectionTitle(vm.tab, tabs) }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -110,14 +120,10 @@ fun AppRoot(vm: AppVm) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = pts.card, titleContentColor = pts.text),
                     title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Avatar(user, 32)
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text("ПромТехСнаб", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = pts.text)
-                                Text(user.firstName + " · " + user.role, fontSize = 11.sp, color = pts.subtext, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+                        Text(
+                            sectionTitle, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            color = pts.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
                     },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
@@ -125,7 +131,11 @@ fun AppRoot(vm: AppVm) {
                         }
                     },
                     actions = {
-                        IconButton(onClick = { vm.tab = "settings" }) {
+                        // Лупа — в оформлении шестерёнки, слева от неё.
+                        IconButton(onClick = { vm.searchOpen = true }) {
+                            Icon(Icons.Default.Search, "Поиск по разделам", tint = pts.subtext)
+                        }
+                        IconButton(onClick = { vm.goSection("settings") }) {
                             Icon(Icons.Default.Settings, "Настройки", tint = pts.subtext)
                         }
                     },
@@ -139,27 +149,66 @@ fun AppRoot(vm: AppVm) {
                 )
             },
         ) { padding ->
-            Column(
-                Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            val swipeThreshold = with(LocalDensity.current) { 90.dp.toPx() }
+            val drag = remember { mutableFloatStateOf(0f) }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { drag.floatValue = 0f },
+                            onDragEnd = {
+                                if (drag.floatValue < -swipeThreshold) vm.chatOpen = true
+                                drag.floatValue = 0f
+                            },
+                            onDragCancel = { drag.floatValue = 0f },
+                            onHorizontalDrag = { change, amount ->
+                                change.consume()
+                                drag.floatValue += amount
+                            },
+                        )
+                    },
             ) {
-                SummaryCards(counts)
-                when (vm.tab) {
-                    "profile" -> ProfileScreen(vm)
-                    "settings" -> SettingsScreen(vm)
-                    "employees" -> EmployeesScreen(vm)
-                    "users" -> UsersScreen(vm)
-                    "customers" -> CustomersScreen(vm)
-                    "needs" -> NeedsScreen(vm)
-                    "stock" -> StockScreen(vm)
-                    "schedule" -> ScheduleScreen(vm)
-                    "new_tab" -> NewTabScreen(vm)
-                    else -> TasksScreen(vm, vm.tab)
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    when (vm.tab) {
+                        "profile" -> ProfileScreen(vm)
+                        "settings" -> SettingsScreen(vm)
+                        "employees" -> EmployeesScreen(vm)
+                        "users" -> UsersScreen(vm)
+                        "customers" -> CustomersScreen(vm)
+                        "needs" -> NeedsScreen(vm)
+                        "stock" -> StockScreen(vm)
+                        "schedule" -> ScheduleScreen(vm)
+                        "new_tab" -> NewTabScreen(vm)
+                        else -> TasksScreen(vm, vm.tab)
+                    }
+                    Spacer(Modifier.height(30.dp))
                 }
-                Spacer(Modifier.height(30.dp))
             }
         }
     }
+}
+
+/** Название открытого раздела — единственная надпись в шапке. */
+private fun sectionTitle(tab: String, tabs: List<CustomTab>): String = when (tab) {
+    "tasks" -> "Заказы"
+    "overdue" -> "Просроченные"
+    "debt" -> "Долг"
+    "completed" -> "Завершённые"
+    "customers" -> "Заказчики"
+    "stock" -> "Склад"
+    "needs" -> "Закуп"
+    "schedule" -> "График и табель"
+    "employees" -> "Сотрудники цеха"
+    "users" -> "Права и доступ"
+    "profile" -> "Мой профиль"
+    "settings" -> "Настройки"
+    "new_tab" -> "Новая вкладка"
+    else -> tabs.find { it.slug == tab }?.name ?: "ПромТехСнаб"
 }
 
 @Composable
@@ -201,46 +250,18 @@ private fun ChatFloatingButton(unread: Int, busy: Boolean, onClick: () -> Unit) 
 }
 
 @Composable
-private fun SummaryCards(counts: Counts) {
-    val items = listOf(
-        Triple("В работе", counts.active, SummaryActive),
-        Triple("Просрочено", counts.overdue, SummaryOverdue),
-        Triple("Долг", counts.debt, SummaryDebt),
-        Triple("Готово", counts.completed, SummaryCompleted),
-        Triple("Склад", counts.stock, SummaryStock),
-        Triple("Закуп", counts.needs, SummaryNeeds),
-    )
-    val pts = LocalPts.current
-    Column {
-        items.chunked(3).forEach { rowItems ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowItems.forEach { (label, value, color) ->
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(pts.card)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    ) {
-                        Text(label, fontSize = 11.sp, color = pts.subtext, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(value.toString(), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = color)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun DrawerContent(vm: AppVm, tabs: List<CustomTab>, counts: Counts, close: () -> Unit) {
     val pts = LocalPts.current
     val user = vm.user ?: return
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable { vm.tab = "profile"; close() }.padding(vertical = 8.dp),
+            Modifier.fillMaxWidth().clickable { vm.goSection("profile"); close() }.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Avatar(user, 44)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(user.firstName, fontWeight = FontWeight.Bold, color = pts.text, fontSize = 15.sp)
+                Text(user.fullName, fontWeight = FontWeight.Bold, color = pts.text, fontSize = 15.sp)
                 Text(user.role, color = pts.subtext, fontSize = 12.sp)
             }
         }
@@ -278,7 +299,7 @@ private fun DrawerContent(vm: AppVm, tabs: List<CustomTab>, counts: Counts, clos
             Text("Выйти", color = DangerRed, fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.height(16.dp))
-        Text("mobile-04-12-2026-v18", color = pts.subtext, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp))
+        Text("mobile-chat-v20", color = pts.subtext, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp))
     }
 }
 
@@ -293,7 +314,7 @@ private fun DrawerItem(
     else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
     Row(
         Modifier.fillMaxWidth().padding(bottom = 3.dp).clip(RoundedCornerShape(10.dp))
-            .background(bg).clickable { vm.tab = tab; close() }
+            .background(bg).clickable { vm.goSection(tab); close() }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

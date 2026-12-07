@@ -40,8 +40,11 @@ fun NeedsScreen(vm: AppVm) {
     val user = vm.user ?: return
     val pts = LocalPts.current
     val ctx = LocalContext.current
-    val active = rememberLoaded(vm.revision) { vm.repo.needs(true) } ?: emptyList()
-    val archived = rememberLoaded(vm.revision) { vm.repo.needs(false) } ?: emptyList()
+    val activeAll = rememberLoaded(vm.revision) { vm.repo.needs(true) } ?: emptyList()
+    val archivedAll = rememberLoaded(vm.revision) { vm.repo.needs(false) } ?: emptyList()
+    val q = vm.sectionQuery
+    val active = if (q.isBlank()) activeAll else activeAll.filter { it.title.contains(q, true) || it.comment.contains(q, true) }
+    val archived = if (q.isBlank()) archivedAll else archivedAll.filter { it.title.contains(q, true) || it.comment.contains(q, true) }
 
     PageTitle("Закупки")
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {

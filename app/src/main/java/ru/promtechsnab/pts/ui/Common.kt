@@ -90,9 +90,12 @@ fun PtsCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     ) { content() }
 }
 
+/**
+ * Название раздела теперь показывается только в верхней панели приложения,
+ * поэтому внутри раздела заголовок не дублируется.
+ */
 @Composable
-fun PageTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleLarge, color = LocalPts.current.text, modifier = Modifier.padding(bottom = 12.dp))
+fun PageTitle(@Suppress("UNUSED_PARAMETER") text: String) {
 }
 
 @Composable

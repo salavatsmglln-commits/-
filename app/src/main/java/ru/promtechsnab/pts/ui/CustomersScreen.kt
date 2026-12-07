@@ -40,14 +40,14 @@ fun CustomersScreen(vm: AppVm) {
     val user = vm.user ?: return
     val pts = LocalPts.current
     val groups = rememberLoaded(vm.revision) { vm.repo.customersList() } ?: emptyList()
-    var search by remember { mutableStateOf("") }
+    // Значение приходит из сквозного поиска (лупа в шапке).
+    val search = vm.sectionQuery
 
     PageTitle("Заказчики")
     Text(
         "Откройте заказчика, чтобы посмотреть его изделия и быстро создать заказ.",
         color = pts.subtext, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp),
     )
-    Field(search, { search = it }, "Поиск заказчика или изделия…")
 
     val filtered = groups.filter { g ->
         search.isBlank() || g.name.contains(search, true) || g.products.any { it.title.contains(search, true) }

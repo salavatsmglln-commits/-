@@ -78,7 +78,7 @@ fun TasksScreen(vm: AppVm, tab: String) {
     val ctx = LocalContext.current
     if (tab in NON_TASK_TABS) return
 
-    var filter by remember(tab) { mutableStateOf(TaskFilter(tab = tab)) }
+    var filter by remember(tab, vm.sectionQuery) { mutableStateOf(TaskFilter(tab = tab, q = vm.sectionQuery)) }
     val tasks = rememberLoaded(vm.revision, filter) { vm.repo.tasks(filter) } ?: emptyList()
     val customers = rememberLoaded(vm.revision) { vm.repo.taskCustomers() } ?: emptyList()
     val tabObj = rememberLoaded(vm.revision) { vm.repo.customTabs() }.orEmpty().find { it.slug == tab }
@@ -112,13 +112,12 @@ fun TasksScreen(vm: AppVm, tab: String) {
     }
 
     // ---- Поиск и фильтры ----
-    CollapsibleCard("🔎 Поиск и фильтры") {
+    CollapsibleCard("🔎 Фильтры") {
         var q by remember(filter) { mutableStateOf(filter.q) }
         var customer by remember(filter) { mutableStateOf(filter.customer) }
         var status by remember(filter) { mutableStateOf(filter.status) }
         var from by remember(filter) { mutableStateOf(filter.dateFrom) }
         var to by remember(filter) { mutableStateOf(filter.dateTo) }
-        Field(q, { q = it }, "Поиск", placeholder = "Название / заказчик / металл…")
         DropdownField("Заказчик", listOf("Все") + customers, if (customer.isEmpty()) "Все" else customer) {
             customer = if (it == "Все") "" else it
         }

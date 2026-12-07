@@ -33,6 +33,26 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         private set
     var prefill by mutableStateOf<ru.promtechsnab.pts.data.Product?>(null)
 
+    /** Сквозной поиск по разделам (иконка лупы в шапке). */
+    var searchOpen by mutableStateOf(false)
+
+    /** Значение, найденное сквозным поиском: раздел откроется уже отфильтрованным. */
+    var sectionQuery by mutableStateOf("")
+
+    /** Открыть раздел из результатов поиска. */
+    fun openSection(tab: String, query: String = "") {
+        searchOpen = false
+        sectionQuery = query
+        this.tab = tab
+    }
+
+    /** Обычный переход по меню — сбрасывает найденный запрос. */
+    fun goSection(tab: String) {
+        sectionQuery = ""
+        searchOpen = false
+        this.tab = tab
+    }
+
     init {
         reload()
     }
@@ -104,6 +124,8 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         user = null
         tab = "tasks"
         chatOpen = false
+        searchOpen = false
+        sectionQuery = ""
         revision++
     }
 
