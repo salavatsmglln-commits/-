@@ -242,10 +242,10 @@ fun ChatListScreen(
 
     val titles = listOf("Группы", "Личные", "Избранное")
 
-    Column(Modifier.fillMaxSize().background(pts.card)) {
-        // ---------- .ms-list-head ----------
+    Column(Modifier.fillMaxSize().background(Tg.listBg)) {
+        // Заголовок списка чатов в Telegram-стиле.
         Row(
-            Modifier.fillMaxWidth().height(59.dp).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -253,8 +253,8 @@ fun ChatListScreen(
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = pts.chatText, modifier = Modifier.size(21.dp)) }
             Text(
-                titles[pager.currentPage], color = pts.chatText,
-                fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                "Соединение", color = Tg.text,
+                fontSize = 20.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(start = 4.dp),
             )
@@ -385,6 +385,14 @@ fun ChatListScreen(
                     )
                 }
                 else -> FavoritesPage(vm, query)
+            }
+        }
+        TgBottomBar(active = TG_TAB_CHATS) { selected ->
+            when (selected) {
+                TG_TAB_CHATS -> Unit
+                TG_TAB_CONTACTS -> { close(); vm.goSection("employees") }
+                TG_TAB_SETTINGS -> { close(); vm.goSection("settings") }
+                TG_TAB_PROFILE -> { close(); vm.goSection("profile") }
             }
         }
     }

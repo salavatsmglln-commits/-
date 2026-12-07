@@ -95,6 +95,23 @@ fun AppRoot(vm: AppVm) {
         return
     }
 
+    // Профиль — самостоятельный Telegram-подобный экран, без корпоративной шапки и FAB.
+    if (vm.tab == "profile") {
+        ProfileTg(
+            vm = vm,
+            onTab = { tab ->
+                when (tab) {
+                    TG_TAB_CHATS -> vm.chatOpen = true
+                    TG_TAB_CONTACTS -> vm.goSection("employees")
+                    TG_TAB_SETTINGS -> vm.goSection("settings")
+                    TG_TAB_PROFILE -> vm.goSection("profile")
+                }
+            },
+            onCloseApp = { vm.goSection("tasks") },
+        )
+        return
+    }
+
     val counts = rememberLoaded(vm.revision) { vm.repo.counts() } ?: Counts(0, 0, 0, 0, 0, 0, 0)
     val tabs = rememberLoaded(vm.revision) { vm.repo.customTabs() } ?: emptyList()
     val unread = rememberLoaded(vm.revision, user.id) { vm.repo.chatUnread(user.id) }
@@ -284,7 +301,7 @@ private fun DrawerContent(vm: AppVm, tabs: List<CustomTab>, counts: Counts, clos
             Text("Выйти", color = DangerRed, fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.height(16.dp))
-        Text("mobile-chat-v21", color = pts.subtext, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp))
+        Text("mobile-chat-v22", color = pts.subtext, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp))
     }
 }
 
