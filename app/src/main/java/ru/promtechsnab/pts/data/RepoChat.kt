@@ -204,7 +204,7 @@ fun Repo.sendMessage(
         var replyTo: Long? = null
         if (replyId > 0) {
             val (where, params) = chatWhere(user.id, peerId, groupId)
-            val original = db.one("SELECT m.* FROM messages m WHERE m.id=? AND $where", listOf(replyId) + params)?.let { msgFrom(it) }
+            val original = db.one("SELECT m.* FROM messages m WHERE m.id=? AND $where", *(listOf(replyId) + params).toTypedArray())?.let { msgFrom(it) }
                 ?: return@tx "Исходное сообщение уже недоступно. Снимите цитату и повторите."
             replyTo = replyId
             val preview = chatExcerpt(original)
@@ -243,7 +243,7 @@ fun Repo.editChatMessage(
     val t = text.trim().take(2000)
     return tx { db ->
         val (where, params) = chatWhere(user.id, peerId, groupId)
-        val msg = db.one("SELECT m.* FROM messages m WHERE m.id=? AND $where", listOf(messageId) + params)?.let { msgFrom(it) }
+        val msg = db.one("SELECT m.* FROM messages m WHERE m.id=? AND $where", *(listOf(messageId) + params).toTypedArray())?.let { msgFrom(it) }
             ?: return@tx "Сообщение недоступно."
         if (msg.userId != user.id) return@tx "Редактировать можно только свои сообщения."
         val hasFiles = db.scalar(
@@ -269,6 +269,7 @@ fun Repo.toggleChatReaction(
 ): String? {
     if (reaction.isEmpty() || reaction.length > 8) return "Недоступная реакция."
     return tx { db ->
+        if (groupId > 0 && groupPayload(db, groupId, user.id) == null) return@tx "Группа недоступна."
         val (where, params) = chatWhere(user.id, peerId, groupId)
         val queryArgs = listOf(messageId) + params
         val exists = db.scalar(
@@ -302,7 +303,7 @@ fun Repo.setChatMessagePinned(
     groupId: Long = 0,
 ): String? = tx { db ->
     val (where, params) = chatWhere(user.id, peerId, groupId)
-    val msg = db.one("SELECT m.* FROM messages m WHERE m.id=? AND $where", listOf(messageId) + params)?.let { msgFrom(it) }
+    val msg = db.one("SELECT m.* FROM messages m WHERE m.id=? AND $where", *(listOf(messageId) + params).toTypedArray())?.let { msgFrom(it) }
         ?: return@tx "Сообщение недоступно."
     val allowed = when {
         groupId > 0 -> {
@@ -789,4 +790,29 @@ fun Repo.chatMedia(peerId: Long, userId: Long): List<Attachment> = read { db ->
     if (ids.isEmpty()) return@read emptyList()
     val ph = ids.joinToString(",") { "?" }
     db.list("SELECT * FROM attachments WHERE owner_type='message' AND owner_id IN ($ph) ORDER BY id DESC", ids) { attFrom(it) }
+}
+
+// Личные закреплённые чаты; сообщения и реакции используют существующую схему PTS.
+data class ChatDisplayState(val pinnedMessage: ChatMessage?, val peerReadId: Long, val groupReadIds: Set<Long>)
+fun Repo.chatDisplayState(uid: Long, peerId: Long, groupId: Long): ChatDisplayState = read { db ->
+    if (groupId > 0 && groupPayload(db, groupId, uid) == null) return@read ChatDisplayState(null, 0, emptySet())
+    val (where, args) = chatWhere(uid, peerId, groupId)
+    val pin = db.one("SELECT m.* FROM messages m WHERE m.pinned=1 AND $where ORDER BY m.id DESC LIMIT 1", *args.toTypedArray())?.let { msgFrom(it) }
+    val read = if (peerId > 0) db.one("SELECT last_read_id FROM chat_reads WHERE user_id=? AND scope_key=?", peerId, "dm:$uid")?.getLong(0) ?: 0L else 0L
+    val groupReadIds = if (groupId > 0) db.list("""SELECT m.id FROM messages m
+        WHERE m.group_id=? AND m.user_id=? AND EXISTS (
+          SELECT 1 FROM chat_group_members gm JOIN chat_reads cr ON cr.user_id=gm.user_id AND cr.scope_key=?
+          WHERE gm.group_id=? AND gm.user_id!=? AND gm.joined_after<m.id AND cr.last_read_id>=m.id
+        )""", listOf(groupId, uid, "group:$groupId", groupId, uid)) { it.getLong(0) }.toSet() else emptySet()
+    ChatDisplayState(pin, read, groupReadIds)
+}
+fun Repo.pinnedChats(uid: Long): Set<String> = read { db ->
+    db.list("SELECT scope_key FROM pts_chat_pins WHERE user_id=?", listOf(uid)) { it.getString(0) }.toSet()
+}
+fun Repo.toggleChatPin(uid: Long, peerId: Long, groupId: Long) = tx { db ->
+    if (groupId > 0 && groupPayload(db, groupId, uid) == null) return@tx
+    val scope = chatScopeKey(peerId, groupId)
+    val old = db.one("SELECT scope_key FROM pts_chat_pins WHERE user_id=? AND scope_key=?", uid, scope)
+    if (old == null) db.execSQL("INSERT INTO pts_chat_pins(user_id,scope_key) VALUES(?,?)", arrayOf(uid, scope))
+    else db.execSQL("DELETE FROM pts_chat_pins WHERE user_id=? AND scope_key=?", arrayOf(uid, scope))
 }
